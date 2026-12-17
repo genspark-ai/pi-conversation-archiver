@@ -24,15 +24,22 @@ tests/selftest.mjs                    Node selftest (also run from CI via the Je
 
 Every handled event pushes at most ONE notification
 `{v, magic:"genterm-notify", source:"pi-conversation-archiver",
-sourceId:<session file>, event, title, body, tmux}`:
+sourceId:<session file>, event, title, body, tmux, activity, silent?}`:
 
-| pi event              | `body`                      | Notes |
-|-----------------------|-----------------------------|-------|
-| `session_start`       | `Session started` / `Session resumed` | reason `resume` says resumed; reason `new` (`/new`) titles the fresh conversation with the working directory's basename, reverting the previous title |
-| `before_agent_start`  | `Turn N started`            | counts turns per session; carries the first-prompt title |
-| `agent_settled`       | `Turn complete · N turns`   | fired once the run can no longer continue (retry / compaction / queued follow-ups done) |
-| `session_info_changed`| `Session renamed`           | carries the new name (a `/name` rename) |
-| `session_shutdown`    | `Session ended`             | |
+| pi event              | `body`                      | `activity` | Notes |
+|-----------------------|-----------------------------|------------|-------|
+| `session_start`       | `Session started` / `Session resumed` | `idle` | reason `resume` says resumed; reason `new` (`/new`) titles the fresh conversation with the working directory's basename, reverting the previous title |
+| `before_agent_start`  | `Turn N started`            | `busy`, `silent` | counts turns per session; carries the first-prompt title |
+| `agent_settled`       | `Turn complete · N turns`   | `idle` | fired once the run can no longer continue (retry / compaction / queued follow-ups done) |
+| `session_info_changed`| `Session renamed`           | — | carries the new name (a `/name` rename) |
+| `session_shutdown`    | `Session ended`             | `idle` | |
+
+`activity` drives GenTerminal's sidebar activity indicator; `silent: true`
+marks a status-only report the app keeps out of its inbox. Under tmux each
+activity is also stored on the session as the user options
+`@gt_agent_state` / `@gt_agent_ts` (`tmux set-option -t "$TMUX_PANE" …`, one
+short best-effort call) so the app can read it back after a reconnect. pi has
+no permission prompts, so it never reports `waiting`.
 
 ## Title resolution (same order as pi's own session picker)
 

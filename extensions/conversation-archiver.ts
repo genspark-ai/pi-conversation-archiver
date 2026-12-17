@@ -14,6 +14,13 @@
  *   - session_info_changed → the new title (a /name rename)
  *   - session_shutdown     → "Session ended"
  *
+ * Every status report carries `activity` for GenTerminal's sidebar
+ * indicator — `busy` from turn start until the run settles, `idle` on
+ * session start, settle and shutdown — and mirrors it into the tmux session
+ * options `@gt_agent_state` / `@gt_agent_ts` so the app can pull it after a
+ * reconnect. Turn start is `silent` (status only, no inbox row). pi has no
+ * permission prompts, so it never reports `waiting`.
+ *
  * GenTerminal's sidebar Sessions section joins on `payload.tmux.session ==
  * record.tmux_name` (consent: the record was created with Launch Pi) and
  * renames the record to the reported title; placeholder titles are filtered
@@ -26,8 +33,10 @@ import {
   cwdBasename,
   emitNotification,
   resolveTitle,
+  setTmuxAgentState,
   tmuxContext,
 } from './archiver';
+import type { ReportOptions } from './archiver';
 
 /**
  * The slice of pi's ExtensionAPI this extension uses. Declared structurally
@@ -126,10 +135,21 @@ export default function piConversationArchiver(pi: PiExtensionApiLike): void {
   let turns = 0;
   let firstPrompt: string | null = null;
 
-  const report = (ctx: unknown, event: string, body: string, overrideTitle?: string): void => {
+  const report = (
+    ctx: unknown,
+    event: string,
+    body: string,
+    overrideTitle?: string,
+    options: ReportOptions = {},
+  ): void => {
     try {
+      // tmux option first: a GenTerminal pull racing this report then never
+      // reads an older state than the push that follows.
+      if (options.activity) {
+        setTmuxAgentState(options.activity);
+      }
       const title = overrideTitle ?? resolveTitle(readSessionName(pi), firstPrompt);
-      emitNotification(SOURCE, sessionIdOf(ctx), event, title, body, tmuxContext());
+      emitNotification(SOURCE, sessionIdOf(ctx), event, title, body, tmuxContext(), options);
     } catch {
       // never disrupt the session
     }
@@ -155,6 +175,7 @@ export default function piConversationArchiver(pi: PiExtensionApiLike): void {
         readSessionName(pi) ??
           cwdBasename((ctx as PiEventContextLike | undefined)?.cwd) ??
           undefined,
+        { activity: 'idle' },
       );
       return;
     }
@@ -162,7 +183,13 @@ export default function piConversationArchiver(pi: PiExtensionApiLike): void {
     // prompt from the existing history so the derived title is not replaced by
     // the next prompt. Startup sessions have no user entries yet.
     firstPrompt = firstUserPromptFromSession(ctx);
-    report(ctx, 'SessionStarted', reason === 'resume' ? 'Session resumed' : 'Session started');
+    report(
+      ctx,
+      'SessionStarted',
+      reason === 'resume' ? 'Session resumed' : 'Session started',
+      undefined,
+      { activity: 'idle' },
+    );
   });
 
   pi.on('before_agent_start', (event, ctx) => {
@@ -171,12 +198,17 @@ export default function piConversationArchiver(pi: PiExtensionApiLike): void {
       firstPrompt = prompt;
     }
     turns += 1;
-    report(ctx, 'TurnStarted', `Turn ${turns} started`);
+    report(ctx, 'TurnStarted', `Turn ${turns} started`, undefined, {
+      activity: 'busy',
+      silent: true,
+    });
   });
 
   pi.on('agent_settled', (_event, ctx) => {
     const unit = turns === 1 ? 'turn' : 'turns';
-    report(ctx, 'TurnComplete', `Turn complete · ${turns} ${unit}`);
+    report(ctx, 'TurnComplete', `Turn complete · ${turns} ${unit}`, undefined, {
+      activity: 'idle',
+    });
   });
 
   pi.on('session_info_changed', (event, ctx) => {
@@ -190,6 +222,6 @@ export default function piConversationArchiver(pi: PiExtensionApiLike): void {
   });
 
   pi.on('session_shutdown', (_event, ctx) => {
-    report(ctx, 'SessionEnded', 'Session ended');
+    report(ctx, 'SessionEnded', 'Session ended', undefined, { activity: 'idle' });
   });
 }

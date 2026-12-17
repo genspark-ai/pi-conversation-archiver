@@ -105,6 +105,26 @@ const withTmux = decode(
 check('tmux.session', withTmux?.tmux?.session, 'gt-abcd1234');
 check('tmux.windowIndex number', withTmux?.tmux?.windowIndex, 0);
 
+// ── activity / silent fields + tmux option argv ─────────────────────────────
+const busy = decode(
+  archiver.buildOscSequence(SOURCE, 's', 'TurnStarted', 'T', 'Turn 1 started', null, {
+    activity: 'busy',
+    silent: true,
+  }),
+);
+check('activity busy', busy?.activity, 'busy');
+check('silent true', busy?.silent, true);
+const plain = decode(archiver.buildOscSequence(SOURCE, 's', 'TurnComplete', 'T', 'done', null, { activity: 'idle' }));
+check('activity idle', plain?.activity, 'idle');
+check('silent omitted when false', Object.prototype.hasOwnProperty.call(plain ?? {}, 'silent'), false);
+const bogus = decode(archiver.buildOscSequence(SOURCE, 's', 'X', 'T', 'b', null, { activity: 'thinking' }));
+check('unknown activity dropped', Object.prototype.hasOwnProperty.call(bogus ?? {}, 'activity'), false);
+check(
+  'tmux option argv',
+  archiver.tmuxAgentStateArgs('waiting', 1700000000.7, '%3').join(' '),
+  'set-option -t %3 @gt_agent_state waiting ; set-option -t %3 @gt_agent_ts 1700000000',
+);
+
 // ── tmux DCS passthrough envelope ─────────────────────────────────────────
 const wrapped = wrapForTmux('\x1b]9999;abc\x1b\\');
 check('wrap prefix', wrapped.startsWith('\x1bPtmux;'), true);

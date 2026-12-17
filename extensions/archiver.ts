@@ -125,7 +125,21 @@ export function resolveTitle(
   return deriveTitleFromPrompt(firstPrompt) ?? PLACEHOLDER_TITLE;
 }
 
-/** `{ v, magic, source, sourceId, event, title, body, tmux? }` → OSC bytes. */
+/** Agent activity reported to GenTerminal's sidebar indicator. */
+export type AgentActivity = 'busy' | 'waiting' | 'idle';
+
+/** Optional activity fields of a report: `activity` drives the session
+ *  indicator, `silent` marks a status-only report the app keeps out of its
+ *  inbox (no row, toast or sound). */
+export interface ReportOptions {
+  activity?: AgentActivity;
+  silent?: boolean;
+}
+
+const ACTIVITY_STATES: readonly string[] = ['busy', 'waiting', 'idle'];
+
+/** `{ v, magic, source, sourceId, event, title, body, tmux?, activity?,
+ *  silent? }` → OSC bytes. */
 export function buildOscSequence(
   source: string,
   sourceId: string,
@@ -133,6 +147,7 @@ export function buildOscSequence(
   title: string,
   body: string,
   tmux: TmuxContext | null | undefined,
+  options: ReportOptions = {},
 ): string {
   const payload: Record<string, unknown> = {
     v: 1,
@@ -145,6 +160,12 @@ export function buildOscSequence(
   };
   if (tmux && Object.keys(tmux).length > 0) {
     payload.tmux = tmux;
+  }
+  if (options.activity && ACTIVITY_STATES.includes(options.activity)) {
+    payload.activity = options.activity;
+  }
+  if (options.silent === true) {
+    payload.silent = true;
   }
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
   return `${OSC_PREFIX}${encoded}${ST}`;
@@ -216,6 +237,42 @@ function targetTty(): string | null {
   return null;
 }
 
+/** argv for the single tmux call that stores the activity on the pane's
+ *  session (`@gt_agent_state` + `@gt_agent_ts`). Exported for tests. */
+export function tmuxAgentStateArgs(
+  state: AgentActivity,
+  nowSec: number,
+  pane: string | undefined,
+): string[] {
+  const target = pane ? ['-t', pane] : [];
+  return [
+    'set-option', ...target, '@gt_agent_state', state, ';',
+    'set-option', ...target, '@gt_agent_ts', String(Math.floor(nowSec)),
+  ];
+}
+
+/**
+ * Pull side of the activity protocol: GenTerminal reads these options back
+ * with one `tmux list-sessions` per host after a reconnect or restart. One
+ * short tmux call, only under tmux, and silent on every failure — returns
+ * whether tmux accepted it. NEVER throws.
+ */
+export function setTmuxAgentState(state: AgentActivity, nowSec?: number): boolean {
+  if (!process.env.TMUX || !ACTIVITY_STATES.includes(state)) {
+    return false;
+  }
+  try {
+    execFileSync(
+      'tmux',
+      tmuxAgentStateArgs(state, nowSec ?? Date.now() / 1000, process.env.TMUX_PANE),
+      { stdio: 'ignore', timeout: 2000 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** DCS passthrough envelope — tmux drops unknown OSC sequences unless they
  *  ride inside this (with `allow-passthrough on`); every ESC in the payload
  *  must be doubled. Exported for the selftest. */
@@ -235,12 +292,13 @@ export function emitNotification(
   title: string,
   body: string,
   tmux: TmuxContext | null | undefined,
+  options: ReportOptions = {},
 ): boolean {
   if (!source || !sourceId || !title) {
     return false;
   }
   try {
-    let seq = buildOscSequence(source, sourceId, event, title, body, tmux);
+    let seq = buildOscSequence(source, sourceId, event, title, body, tmux, options);
     if (process.env.TMUX) {
       try {
         execFileSync('tmux', ['set', '-p', 'allow-passthrough', 'on'], {

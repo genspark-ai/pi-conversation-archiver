@@ -1,6 +1,6 @@
 {
   "name": "pi-conversation-archiver",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Report pi session status and titles to GenTerminal over OSC 9999 (sidebar Sessions name sync + status).",
   "keywords": [
     "pi-package"
